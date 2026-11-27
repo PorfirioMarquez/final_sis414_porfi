@@ -1,3 +1,4 @@
+
 package com.sisi414.parcial.config;
 
 import org.slf4j.Logger;
@@ -18,14 +19,18 @@ import java.sql.Connection;
 @Component
 public class SeedDataLoader implements ApplicationRunner {
 
-    private static final Logger log = LoggerFactory.getLogger(SeedDataLoader.class);
+    private static final Logger log =
+            LoggerFactory.getLogger(SeedDataLoader.class);
 
     private final DataSource dataSource;
     private final JdbcTemplate jdbcTemplate;
     private final boolean enabled;
 
-    public SeedDataLoader(DataSource dataSource, JdbcTemplate jdbcTemplate,
-                          @Value("${sisi414.seed.enabled:true}") boolean enabled) {
+    public SeedDataLoader(
+            DataSource dataSource,
+            JdbcTemplate jdbcTemplate,
+            @Value("${sisi414.seed.enabled:true}") boolean enabled) {
+
         this.dataSource = dataSource;
         this.jdbcTemplate = jdbcTemplate;
         this.enabled = enabled;
@@ -33,41 +38,68 @@ public class SeedDataLoader implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) throws Exception {
+
         if (!enabled) {
             log.info("Carga inicial deshabilitada.");
             return;
         }
 
-        Integer filas = jdbcTemplate.queryForObject(
-                "select count(*) from mes", Integer.class);
+        // Comprobar si ya existen datos en tablas principales
+        Integer unidades = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM unidadadmin",
+                Integer.class
+        );
 
-        if (filas != null && filas > 0) {
-            log.info("La base ya tiene datos; no se vuelve a cargar la semilla.");
+        Integer meses = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM mes",
+                Integer.class
+        );
+
+        if ((unidades != null && unidades > 0) ||
+                (meses != null && meses > 0)) {
+
+            log.info("La base ya contiene datos.");
+            log.info("Se omite la carga inicial para evitar duplicados.");
             return;
         }
 
         String databaseProduct;
+
         try (Connection connection = dataSource.getConnection()) {
-            databaseProduct = connection.getMetaData().getDatabaseProductName();
+            databaseProduct =
+                    connection.getMetaData().getDatabaseProductName();
         }
 
         log.info("Base de datos detectada: {}", databaseProduct);
 
-        ClassPathResource seedResource = new ClassPathResource("seed/seed.sql");
-        String sql = seedResource.getContentAsString(StandardCharsets.UTF_8);
+        ClassPathResource seedResource =
+                new ClassPathResource("seed/seed.sql");
+
+        String sql = seedResource.getContentAsString(
+                StandardCharsets.UTF_8
+        );
 
         if (databaseProduct.toLowerCase().contains("postgresql")) {
+
             sql = sql.replaceAll(
                     "(?im)^\\s*SET\\s+REFERENTIAL_INTEGRITY\\s+(?:FALSE|TRUE)\\s*;\\s*$",
                     ""
             );
-            log.info("Se omitieron las instrucciones de integridad exclusivas de H2.");
+
+            log.info("Se omitieron instrucciones exclusivas de H2.");
         }
 
-        log.info("Base vacia: cargando datos migrados desde DBF...");
+        log.info("Cargando datos iniciales...");
 
-        ResourceDatabasePopulator populator = new ResourceDatabasePopulator();
-        populator.addScript(new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8)));
+        ResourceDatabasePopulator populator =
+                new ResourceDatabasePopulator();
+
+        populator.addScript(
+                new ByteArrayResource(
+                        sql.getBytes(StandardCharsets.UTF_8)
+                )
+        );
+
         populator.execute(dataSource);
 
         log.info("Carga inicial completada.");
