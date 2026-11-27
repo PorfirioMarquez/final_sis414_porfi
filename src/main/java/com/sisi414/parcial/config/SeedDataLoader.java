@@ -5,18 +5,16 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.stereotype.Component;
 
 import javax.sql.DataSource;
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
 
-/**
- * Carga los datos migrados desde los DBF (seed/seed.sql) una sola vez:
- * solo si la tabla MES esta vacia (BD recien creada). Los cambios hechos por la API se conservan
- * entre reinicios porque la BD H2 vive en el archivo ./data/sisi414_db.mv.db.
- */
 @Component
 public class SeedDataLoader implements ApplicationRunner {
 
@@ -34,19 +32,44 @@ public class SeedDataLoader implements ApplicationRunner {
     }
 
     @Override
-    public void run(ApplicationArguments args) {
+    public void run(ApplicationArguments args) throws Exception {
         if (!enabled) {
+            log.info("Carga inicial deshabilitada.");
             return;
         }
-        Integer filas = jdbcTemplate.queryForObject("select count(*) from mes", Integer.class);
+
+        Integer filas = jdbcTemplate.queryForObject(
+                "select count(*) from mes", Integer.class);
+
         if (filas != null && filas > 0) {
             log.info("La base ya tiene datos; no se vuelve a cargar la semilla.");
             return;
         }
-        log.info("Base vacia: cargando datos migrados desde DBF (seed/seed.sql)...");
-        ResourceDatabasePopulator populator =
-                new ResourceDatabasePopulator(false, false, "UTF-8", new ClassPathResource("seed/seed.sql"));
+
+        String databaseProduct;
+        try (Connection connection = dataSource.getConnection()) {
+            databaseProduct = connection.getMetaData().getDatabaseProductName();
+        }
+
+        log.info("Base de datos detectada: {}", databaseProduct);
+
+        ClassPathResource seedResource = new ClassPathResource("seed/seed.sql");
+        String sql = seedResource.getContentAsString(StandardCharsets.UTF_8);
+
+        if (databaseProduct.toLowerCase().contains("postgresql")) {
+            sql = sql.replaceAll(
+                    "(?im)^\\s*SET\\s+REFERENTIAL_INTEGRITY\\s+(?:FALSE|TRUE)\\s*;\\s*$",
+                    ""
+            );
+            log.info("Se omitieron las instrucciones de integridad exclusivas de H2.");
+        }
+
+        log.info("Base vacia: cargando datos migrados desde DBF...");
+
+        ResourceDatabasePopulator populator = new ResourceDatabasePopulator();
+        populator.addScript(new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8)));
         populator.execute(dataSource);
+
         log.info("Carga inicial completada.");
     }
 }
